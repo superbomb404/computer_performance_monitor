@@ -1,5 +1,6 @@
 #include "gpu.h"
-// ¶¨Òåº¯ÊıÖ¸ÕëÀàĞÍ
+#include <string>
+// å®šä¹‰å‡½æ•°æŒ‡é’ˆç±»å‹
 typedef nvmlReturn_t(*nvmlInit_t)();
 typedef nvmlReturn_t(*nvmlShutdown_t)();
 typedef nvmlReturn_t(*nvmlDeviceGetCount_t)(unsigned int* deviceCount);
@@ -8,7 +9,7 @@ typedef nvmlReturn_t(*nvmlDeviceGetTemperature_t)(nvmlDevice_t device, nvmlTempe
 typedef nvmlReturn_t(*nvmlDeviceGetMemoryInfo_t)(nvmlDevice_t device, nvmlMemory_t* memory);
 typedef nvmlReturn_t(*nvmlDeviceGetUtilizationRates_t)(nvmlDevice_t device, nvmlUtilization_t* utilization);
 
-// ´´½¨È«¾Öº¯ÊıÖ¸Õë
+// åˆ›å»ºå…¨å±€å‡½æ•°æŒ‡é’ˆ
 nvmlInit_t nvmlInit_f = NULL;
 nvmlShutdown_t nvmlShutdown_f = NULL;
 nvmlDeviceGetCount_t nvmlDeviceGetCount_f = NULL;
@@ -19,14 +20,14 @@ nvmlDeviceGetUtilizationRates_t nvmlDeviceGetUtilizationRates_f = NULL;
 
 void Gpu::nvidiaInit() {
 
-	// ¼ÓÔØ nvml.dll
+	// åŠ è½½ nvml.dll
 	nvmlLibrary = LoadLibraryA("nvml.dll");
 	if (nvmlLibrary == NULL) {
 		// std::cout << "Failed to load NVML library." << std::endl;
-		throw std::invalid_argument("¼ÓÔØÓ¢Î°´ïÏÔ¿¨Çı¶¯dllÊ§°Ü");
+		throw std::invalid_argument("åŠ è½½è‹±ä¼Ÿè¾¾æ˜¾å¡é©±åŠ¨dllå¤±è´¥");
 	}
 
-	// ¼ÓÔØº¯Êı
+	// åŠ è½½å‡½æ•°
 	nvmlInit_f = (nvmlInit_t)GetProcAddress(nvmlLibrary, "nvmlInit_v2");
 	nvmlShutdown_f = (nvmlShutdown_t)GetProcAddress(nvmlLibrary, "nvmlShutdown");
 	nvmlDeviceGetCount_f = (nvmlDeviceGetCount_t)GetProcAddress(nvmlLibrary, "nvmlDeviceGetCount_v2");
@@ -36,21 +37,21 @@ void Gpu::nvidiaInit() {
 	nvmlDeviceGetUtilizationRates_f = (nvmlDeviceGetUtilizationRates_t)GetProcAddress(nvmlLibrary, "nvmlDeviceGetUtilizationRates");
 	
 
-	// ÅĞ¶ÏÊÇ·ñ¼ÓÔØ³É¹¦
+	// åˆ¤æ–­æ˜¯å¦åŠ è½½æˆåŠŸ
 	if (!nvmlInit_f || !nvmlShutdown_f || !nvmlDeviceGetCount_f || !nvmlDeviceGetHandleByIndex_f || !nvmlDeviceGetTemperature_f || !nvmlDeviceGetMemoryInfo_f || !nvmlDeviceGetUtilizationRates_f) {
-		throw std::invalid_argument("¼ÓÔØÓ¢Î°´ïÏÔ¿¨Çı¶¯dllÊ§°Ü");
+		throw std::invalid_argument("åŠ è½½è‹±ä¼Ÿè¾¾æ˜¾å¡é©±åŠ¨dllå¤±è´¥");
 	}
 
 	result = nvmlInit_f();
 	if (result != NVML_SUCCESS) {
 		// std::cout << "Failed to initialize NVML: " << nvmlErrorString(result) << std::endl;
-		throw std::invalid_argument("¼ÓÔØÓ¢Î°´ïÏÔ¿¨Çı¶¯dllÊ§°Ü");
+		throw std::invalid_argument("åŠ è½½è‹±ä¼Ÿè¾¾æ˜¾å¡é©±åŠ¨dllå¤±è´¥");
 	}
 	gpuVendor = gpu_nvidia;
 }
 
 void Gpu::amdInit() {
-	throw std::invalid_argument("ÔİÊ±ÎŞ·¨¼ì²âAMDÏÔ¿¨");
+	throw std::invalid_argument("æš‚æ—¶æ— æ³•æ£€æµ‹AMDæ˜¾å¡");
 }
 
 Gpu::Gpu()
@@ -107,13 +108,13 @@ void Gpu::upDate() {
 		result = nvmlDeviceGetCount_f(&deviceCount);
 		if (result != NVML_SUCCESS) {
 			// std::cout << "Failed to get device count: " << nvmlErrorString(result) << std::endl;
-			throw std::invalid_argument("ÎŞ·¨»ñÈ¡Ó¢Î°´ïÏÔ¿¨ÊıÁ¿");
+			throw std::invalid_argument("æ— æ³•è·å–è‹±ä¼Ÿè¾¾æ˜¾å¡æ•°é‡");
 			FreeLibrary(nvmlLibrary);
 			nvmlShutdown_f();
 		}
 
 		if (deviceCount > 0) {
-			// ×¢Òâ£ºÓ¢Î°´ïÇı¶¯¿ÉÄÜ·µ»Ø¶àÕÅÊ¶±ğµ½µÄÏÔ¿¨¡£µ«±¾³ÌĞò·şÎñÓÚÒ»°ãÌ¨Ê½¼ÒÓÃµçÄÔ£¬Ö»Ê¶±ğÒ»ÕÅ¡£±äÁ¿iµÄÖµÎª·µ»ØµÄÏÔ¿¨±êÊ¶
+			// æ³¨æ„ï¼šè‹±ä¼Ÿè¾¾é©±åŠ¨å¯èƒ½è¿”å›å¤šå¼ è¯†åˆ«åˆ°çš„æ˜¾å¡ã€‚ä½†æœ¬ç¨‹åºæœåŠ¡äºä¸€èˆ¬å°å¼å®¶ç”¨ç”µè„‘ï¼Œåªè¯†åˆ«ä¸€å¼ ã€‚å˜é‡içš„å€¼ä¸ºè¿”å›çš„æ˜¾å¡æ ‡è¯†
 			int i = 0;
 //
 			nvmlDevice_t device;
@@ -122,7 +123,7 @@ void Gpu::upDate() {
 			result = nvmlDeviceGetHandleByIndex_f(i, &device);
 			if (result != NVML_SUCCESS) {
 				// std::cout << "Failed to get device handle: " << nvmlErrorString(result) << std::endl;
-				throw std::invalid_argument("ÎŞ·¨»ñÈ¡Ó¢Î°´ïÏÔ¿¨²Ù×÷¾ä±ú");
+				throw std::invalid_argument("æ— æ³•è·å–è‹±ä¼Ÿè¾¾æ˜¾å¡æ“ä½œå¥æŸ„");
 			}
 //			
 //			result = nvmlDeviceGetName(device, name, NVML_DEVICE_NAME_BUFFER_SIZE);
@@ -136,26 +137,27 @@ void Gpu::upDate() {
 			result = nvmlDeviceGetTemperature_f(device, sensorType, &temperature);
 			if (result != NVML_SUCCESS) {
 				// std::cout << "Failed to get temperature: " << nvmlErrorString(result) << std::endl;
-				throw std::invalid_argument("ÎŞ·¨»ñÈ¡Ó¢Î°´ïÏÔ¿¨ÎÂ¶È");
+				throw std::invalid_argument("æ— æ³•è·å–è‹±ä¼Ÿè¾¾æ˜¾å¡æ¸©åº¦");
 			}
 
 			nvmlMemory_t memory;
 			result = nvmlDeviceGetMemoryInfo_f(device, &memory);
 			if (result != NVML_SUCCESS) {
 				// std::cout << "Failed to get memory info: " << nvmlErrorString(result) << std::endl;
-				throw std::invalid_argument("ÎŞ·¨»ñÈ¡Ó¢Î°´ïÏÔ¿¨ÄÚ´æĞÅÏ¢");
+				throw std::invalid_argument("æ— æ³•è·å–è‹±ä¼Ÿè¾¾æ˜¾å¡å†…å­˜ä¿¡æ¯");
 			}
 
 			nvmlUtilization_t utilization;
 			result = nvmlDeviceGetUtilizationRates_f(device, &utilization);
 			if (result != NVML_SUCCESS) {
 				// std::cout << "Failed to get utilization rates: " << nvmlErrorString(result) << std::endl;
-				throw std::invalid_argument("ÎŞ·¨»ñÈ¡Ó¢Î°´ïÏÔ¿¨ÀûÓÃÂÊ");
+				throw std::invalid_argument("æ— æ³•è·å–è‹±ä¼Ÿè¾¾æ˜¾å¡åˆ©ç”¨ç‡");
 			}
 
-			gpuRamTotal = uint8_t(memory.total / 1024 / 1024 / 1024);
-			gpuRamUsed = uint8_t(memory.used / 1024 / 1024 / 1024);
-			gpuRamLoad = uint8_t(memory.used * 100 / memory.total);
+			const double bytesPerGiB = 1024.0 * 1024.0 * 1024.0;
+			gpuRamTotal = memory.total / bytesPerGiB;
+			gpuRamUsed = memory.used / bytesPerGiB;
+			gpuRamLoad = memory.total == 0 ? 0 : (memory.used * 100.0 / memory.total);
 			gpuLoad = uint8_t(utilization.gpu);
 			gpuTemperature = uint8_t(temperature);
 		}
@@ -194,7 +196,7 @@ int Gpu::getGpuTemperature() {
 	return gpuTemperature;
 }
 
-int Gpu::getGpuRamLoad() {
+double Gpu::getGpuRamLoad() {
 	try
 	{
 		upDate();
@@ -206,7 +208,7 @@ int Gpu::getGpuRamLoad() {
 	return gpuRamLoad;
 }
 
-int Gpu::getGpuRamTotal() {
+double Gpu::getGpuRamTotal() {
 	try
 	{
 		upDate();
@@ -218,7 +220,7 @@ int Gpu::getGpuRamTotal() {
 	return gpuRamTotal;
 }
 
-int Gpu::getGpuRamUsed() {
+double Gpu::getGpuRamUsed() {
 	try
 	{
 		upDate();

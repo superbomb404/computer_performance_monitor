@@ -5,14 +5,27 @@ CpuInfo Hardware::getCpuInfo() {
 	CpuInfo cpuInfo;
 	cpuInfo.load = 0;
 	cpuInfo.temperature = 0;
+	if (cpu == nullptr)
+	{
+		return cpuInfo;
+	}
+
 	try
 	{
 		cpuInfo.temperature = cpu->getCpuTemperature();
+	}
+	catch (const std::exception&)
+	{
+		cpuInfo.temperature = 0;
+	}
+
+	try
+	{
 		cpuInfo.load = cpu->getCpuLoad();
 	}
-	catch (const std::exception&e)
+	catch (const std::exception&)
 	{
-		throw std::invalid_argument(e.what());
+		cpuInfo.load = 0;
 	}
 
 	return cpuInfo;
@@ -25,6 +38,11 @@ GpuInfo Hardware::getGpuInfo() {
 	gpuInfo.ramInfo.load = 0;
 	gpuInfo.ramInfo.used = 0;
 	gpuInfo.ramInfo.total = 0;
+	if (gpu == nullptr)
+	{
+		return gpuInfo;
+	}
+
 	try
 	{
 		gpuInfo.load = gpu->getGpuLoad();
@@ -33,9 +51,13 @@ GpuInfo Hardware::getGpuInfo() {
 		gpuInfo.ramInfo.used = gpu->getGpuRamUsed();
 		gpuInfo.ramInfo.total = gpu->getGpuRamTotal();
 	}
-	catch (const std::exception&e)
+	catch (const std::exception&)
 	{
-		throw std::invalid_argument(e.what());
+		gpuInfo.load = 0;
+		gpuInfo.temperature = 0;
+		gpuInfo.ramInfo.load = 0;
+		gpuInfo.ramInfo.used = 0;
+		gpuInfo.ramInfo.total = 0;
 	}
 	return gpuInfo;
 }
@@ -45,45 +67,56 @@ RamInfo Hardware::getRamInfo() {
 	ramInfo.load = 0;
 	ramInfo.used = 0;
 	ramInfo.total = 0;
+	if (ram == nullptr)
+	{
+		return ramInfo;
+	}
+
 	try
 	{
 		ramInfo.load = ram->readLoad();
 		ramInfo.total = ram->readTotal();
 		ramInfo.used = ram->readUsed();
 	}
-	catch (const std::exception&e)
+	catch (const std::exception&)
 	{
-		throw std::invalid_argument(e.what());
+		ramInfo.load = 0;
+		ramInfo.used = 0;
+		ramInfo.total = 0;
 	}
 	return ramInfo;
 }
 
 Hardware::Hardware() {
+	cpu = nullptr;
+	ram = nullptr;
+	gpu = nullptr;
+
 	try
 	{
-		cpu = new Cpu(new Wmi);
+		cpu = new Cpu(nullptr);
 	}
-	catch (const std::exception& e)
+	catch (const std::exception&)
 	{
-		throw std::invalid_argument(e.what());
+		cpu = nullptr;
 	}
 
 	try
 	{
 		ram = new Ram;
 	}
-	catch (const std::exception& e)
+	catch (const std::exception&)
 	{
-		throw std::invalid_argument(e.what());
+		ram = nullptr;
 	}
 
 	try
 	{
 		gpu = new Gpu;
 	}
-	catch (const std::exception& e)
+	catch (const std::exception&)
 	{
-		throw std::invalid_argument(e.what());
+		gpu = nullptr;
 	}
 }
 

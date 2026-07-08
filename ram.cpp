@@ -1,4 +1,4 @@
-#include"ram.h"
+#include "ram.h"
 
 Ram::Ram()
 {
@@ -16,50 +16,48 @@ void Ram::upData() {
     if (GlobalMemoryStatusEx(&memoryStatus)) {
         DWORDLONG totalPhysicalMemory = memoryStatus.ullTotalPhys;
         DWORDLONG availablePhysicalMemory = memoryStatus.ullAvailPhys;
-        DWORD memoryLoad = memoryStatus.dwMemoryLoad;
+        DWORDLONG usedPhysicalMemory = totalPhysicalMemory - availablePhysicalMemory;
+        const double bytesPerGiB = 1024.0 * 1024.0 * 1024.0;
 
-        // 计算内存使用率
-        double memoryUsage = 100.0 * (totalPhysicalMemory - availablePhysicalMemory) / totalPhysicalMemory;
-
-        total = totalPhysicalMemory / (1024 * 1024 * 1024) + 1;
-        used = total - availablePhysicalMemory / (1024 * 1024 * 1024);
-        load = memoryLoad;
+        total = totalPhysicalMemory / bytesPerGiB;
+        used = usedPhysicalMemory / bytesPerGiB;
+        load = totalPhysicalMemory == 0 ? 0 : (usedPhysicalMemory * 100.0 / totalPhysicalMemory);
     }
     else {
-        throw std::invalid_argument("读取内存信息失败！");
+        throw std::invalid_argument("Failed to read memory information.");
     }
 }
 
-int Ram::readLoad() {
+double Ram::readLoad() {
     try
     {
         Ram::upData();
     }
-    catch (const std::exception&e)
+    catch (const std::exception& e)
     {
         throw std::invalid_argument(e.what());
     }
     return load;
 }
 
-int Ram::readTotal() {
+double Ram::readTotal() {
     try
     {
         Ram::upData();
     }
-    catch (const std::exception&e)
+    catch (const std::exception& e)
     {
         throw std::invalid_argument(e.what());
     }
     return total;
 }
 
-int Ram::readUsed() {
+double Ram::readUsed() {
     try
     {
         Ram::upData();
     }
-    catch (const std::exception&e)
+    catch (const std::exception& e)
     {
         throw std::invalid_argument(e.what());
     }

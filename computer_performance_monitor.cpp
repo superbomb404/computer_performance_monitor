@@ -5,6 +5,9 @@
 #include "computer_performance_monitor.h"
 #include "hardware.h"
 #include <process.h>
+#include <algorithm>
+#include <cmath>
+#include <string>
 #include "serialPorts.h"
 #define MAX_LOADSTRING 100
 // 定义自定义消息
@@ -26,8 +29,8 @@ HWND hLabeHardwareStatusInfoCpuInfo2Value;
 HWND hLabeHardwareStatusInfoCpuInfo1Value;
 HWND hLabeConnentInfo;
 HWND listbox_hwnd;
-Hardware* hardware;
-SerialPorts* serialPorts;
+Hardware* hardware = nullptr;
+SerialPorts* serialPorts = nullptr;
 
 // 此代码模块中包含的函数的前向声明:
 ATOM                MyRegisterClass(HINSTANCE hInstance);
@@ -36,54 +39,109 @@ LRESULT CALLBACK    WndProc(HWND, UINT, WPARAM, LPARAM);
 
 wchar_t  cpuInfo1Value[20];
 wchar_t  cpuInfo2Value[20];
-wchar_t  memoryInfo1Value[20];
+wchar_t  memoryInfo1Value[64];
 wchar_t  gpuInfo1Value[20];
 wchar_t  gpuInfo2Value[20];
-wchar_t  gpuInfo3Value[20];
+wchar_t  gpuInfo3Value[64];
 wchar_t  connentInfoValue[20];
 wchar_t  logtxt[64];
+
+struct DecimalByteValue
+{
+	uint8_t integerPart;
+	uint8_t decimalPart;
+};
+
+static uint8_t clampToByte(int value)
+{
+	return static_cast<uint8_t>(std::max(0, std::min(255, value)));
+}
+
+static DecimalByteValue splitToHundredths(double value)
+{
+	if (!std::isfinite(value) || value < 0) {
+		value = 0;
+	}
+	int scaled = static_cast<int>(std::lround(value * 100.0));
+	scaled = std::max(0, std::min(25599, scaled));
+	return { static_cast<uint8_t>(scaled / 100), static_cast<uint8_t>(scaled % 100) };
+}
+
 unsigned __stdcall refreshInfoThreadFunc(void* data) {
 
 	while (true)
 	{
 		Sleep(600);
-		CpuInfo cpuInfo = hardware->getCpuInfo();
+		CpuInfo cpuInfo = {};
+		RamInfo ramInfo = {};
+		GpuInfo gpuInfo = {};
+
+		if (hardware != nullptr)
+		{
+			try
+			{
+				cpuInfo = hardware->getCpuInfo();
+				ramInfo = hardware->getRamInfo();
+				gpuInfo = hardware->getGpuInfo();
+			}
+			catch (const std::exception& e)
+			{
+				std::string str = "[异常] 硬件信息读取失败：";
+				str += e.what();
+				SendMessageA(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)str.c_str());
+			}
+		}
+
 		// 处理器占用率
 		swprintf_s(cpuInfo1Value, 10, L"%d%%", cpuInfo.load);
 
 		// 处理器温度
 		swprintf_s(cpuInfo2Value, 10, L"%d℃", cpuInfo.temperature);
 
-		RamInfo ramInfo = hardware->getRamInfo();
 		// 内存占用率
-		swprintf_s(memoryInfo1Value, 20, L"%d%% （%dGB/%dGB）", ramInfo.load, ramInfo.used, ramInfo.total);
+		swprintf_s(memoryInfo1Value, 64, L"%.2f%% （%.2fGB/%.2fGB）", ramInfo.load, ramInfo.used, ramInfo.total);
 
 		// 获取GPU信息
-		GpuInfo gpuInfo = hardware->getGpuInfo();
-		gpuInfo = hardware->getGpuInfo();
 		swprintf_s(gpuInfo1Value, 20, L"%d%%", gpuInfo.load);
 		swprintf_s(gpuInfo2Value, 20, L"%d℃", gpuInfo.temperature);
-		swprintf_s(gpuInfo3Value, 20, L"%d%% （%dGB/%dGB）", gpuInfo.ramInfo.load, gpuInfo.ramInfo.used, gpuInfo.ramInfo.total);
-		swprintf_s(connentInfoValue, 20, serialPorts->isLink ? L"已连接" : L"未连接");
+		swprintf_s(gpuInfo3Value, 64, L"%.2f%% （%.2fGB/%.2fGB）", gpuInfo.ramInfo.load, gpuInfo.ramInfo.used, gpuInfo.ramInfo.total);
+		swprintf_s(connentInfoValue, 20, serialPorts != nullptr && serialPorts->isLink ? L"已连接" : L"未连接");
 		
-		try
+		if (serialPorts != nullptr)
 		{
-			serialPorts->writeData(0x5aa501, cpuInfo.temperature);
-			serialPorts->writeData(0x5aa502, cpuInfo.load);
-			serialPorts->writeData(0x5aa503, ramInfo.load);
-			serialPorts->writeData(0x5aa504, ramInfo.used);
-			serialPorts->writeData(0x5aa505, ramInfo.total);
-			serialPorts->writeData(0x5aa506, gpuInfo.temperature);
-			serialPorts->writeData(0x5aa507, gpuInfo.load);
-			serialPorts->writeData(0x5aa508, gpuInfo.ramInfo.load);
-			serialPorts->writeData(0x5aa509, gpuInfo.ramInfo.used);
-			serialPorts->writeData(0x5aa50a, gpuInfo.ramInfo.total);
-		}
-		catch (const std::exception&e)
-		{
-			std::string str = "[异常] ";
-			str += e.what();
-			SendMessageA(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)str.c_str());
+			try
+			{
+				DecimalByteValue ramLoad = splitToHundredths(ramInfo.load);
+				DecimalByteValue ramUsed = splitToHundredths(ramInfo.used);
+				DecimalByteValue ramTotal = splitToHundredths(ramInfo.total);
+				DecimalByteValue gpuRamLoad = splitToHundredths(gpuInfo.ramInfo.load);
+				DecimalByteValue gpuRamUsed = splitToHundredths(gpuInfo.ramInfo.used);
+				DecimalByteValue gpuRamTotal = splitToHundredths(gpuInfo.ramInfo.total);
+
+				serialPorts->writeData(0x5aa501, clampToByte(cpuInfo.temperature));
+				serialPorts->writeData(0x5aa502, clampToByte(cpuInfo.load));
+				serialPorts->writeData(0x5aa503, ramLoad.integerPart);
+				serialPorts->writeData(0x5aa504, ramUsed.integerPart);
+				serialPorts->writeData(0x5aa505, ramTotal.integerPart);
+				serialPorts->writeData(0x5aa506, clampToByte(gpuInfo.temperature));
+				serialPorts->writeData(0x5aa507, clampToByte(gpuInfo.load));
+				serialPorts->writeData(0x5aa508, gpuRamLoad.integerPart);
+				serialPorts->writeData(0x5aa509, gpuRamUsed.integerPart);
+				serialPorts->writeData(0x5aa50a, gpuRamTotal.integerPart);
+
+				serialPorts->writeOptionalData(0x5aa50b, ramLoad.decimalPart);
+				serialPorts->writeOptionalData(0x5aa50c, ramUsed.decimalPart);
+				serialPorts->writeOptionalData(0x5aa50d, ramTotal.decimalPart);
+				serialPorts->writeOptionalData(0x5aa50e, gpuRamLoad.decimalPart);
+				serialPorts->writeOptionalData(0x5aa50f, gpuRamUsed.decimalPart);
+				serialPorts->writeOptionalData(0x5aa510, gpuRamTotal.decimalPart);
+			}
+			catch (const std::exception&e)
+			{
+				std::string str = "[异常] ";
+				str += e.what();
+				SendMessageA(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)str.c_str());
+			}
 		}
 		
 		PostMessage(hWnd, WM_REFRESH_INFO_END, 0, 0);
@@ -105,6 +163,56 @@ void refreshInfo() {
 		}
 	}
 
+}
+
+unsigned __stdcall initializeAppThreadFunc(void* data) {
+	swprintf_s(logtxt, L"[...] 初始化通信串口");
+	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
+	try
+	{
+		serialPorts = new SerialPorts();
+		swprintf_s(logtxt, serialPorts->isLink ? L"[成功] 初始化通信串口完成" : L"[提示] 初始化通信串口完成，暂未连接设备");
+		SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
+	}
+	catch (const std::exception& e)
+	{
+		std::string str = "[异常] ";
+		str += e.what();
+		SendMessageA(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)str.c_str());
+		serialPorts = nullptr;
+	}
+
+	swprintf_s(logtxt, L"[...] 初始化硬件性能读取模块");
+	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
+	try
+	{
+		hardware = new Hardware;
+		hardware->getCpuInfo();
+		hardware->getRamInfo();
+		hardware->getGpuInfo();
+		swprintf_s(logtxt, L"[成功] 初始化硬件性能读取模块完成");
+	}
+	catch (const std::exception& e)
+	{
+		std::string str = "[异常] ";
+		str += e.what();
+		SendMessageA(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)str.c_str());
+		hardware = nullptr;
+		swprintf_s(logtxt, L"[异常] 初始化硬件性能读取模块失败");
+	}
+	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
+	swprintf_s(logtxt, L"[提示] 读数为0表示没有找到对应设备");
+	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
+
+	refreshInfo();
+	return 0;
+}
+
+void initializeAppAsync() {
+	uintptr_t threadHandle = _beginthreadex(NULL, 0, &initializeAppThreadFunc, NULL, 0, NULL);
+	if (threadHandle != 0 && threadHandle != -1) {
+		CloseHandle(reinterpret_cast<HANDLE>(threadHandle));
+	}
 }
 
 //设置当前程序开机启动
@@ -195,41 +303,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 
 	HACCEL hAccelTable = LoadAccelerators(hInstance, MAKEINTRESOURCE(IDC_COMPUTERPERFORMANCEMONITOR));
 
-	swprintf_s(logtxt, L"[...] 初始化通信串口");
-	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
-	std::string str = "[异常] ";
-	try
-	{
-		serialPorts = new SerialPorts();
-	}
-	catch (const std::exception&e)
-	{
-		str += e.what();
-		SendMessageA(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)str.c_str());
-	}
-	swprintf_s(logtxt, L"[成功] 初始化通信串口完成");
-	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
-
-	swprintf_s(logtxt, L"[...] 初始化硬件性能读取模块");
-	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
-	try
-	{
-		hardware = new Hardware;
-		hardware->getCpuInfo();
-		hardware->getRamInfo();
-		hardware->getGpuInfo();
-	}
-	catch (const std::exception&e)
-	{
-		str += e.what();
-		SendMessageA(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)str.c_str());
-	}
-	swprintf_s(logtxt, L"[提示] 读数为0表示没有找到对应设备");
-	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
-	swprintf_s(logtxt, L"[成功] 初始化硬件性能读取模块完成");
-	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
-
-	refreshInfo();
+	initializeAppAsync();
 
 	MSG msg;
 
@@ -367,7 +441,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 	SendMessage(hLabeHardwareStatusInfoMemoryInfo1, WM_SETFONT, (WPARAM)hFont20, TRUE);
 
 	hLabeHardwareStatusInfoMemoryInfo1Value = CreateWindowEx(0, L"STATIC", L"加载中", WS_VISIBLE | WS_CHILD,
-		170, 154, 180, 20, hWnd, NULL, NULL, NULL);
+		170, 154, 200, 20, hWnd, NULL, NULL, NULL);
 	SendMessage(hLabeHardwareStatusInfoMemoryInfo1Value, WM_SETFONT, (WPARAM)hFont20, TRUE);
 
 	HWND hLabeHardwareStatusInfoGpuTitle = CreateWindowEx(0, L"STATIC", L"显卡", WS_VISIBLE | WS_CHILD,
@@ -395,7 +469,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 	SendMessage(hLabeHardwareStatusInfoGpuInfo3, WM_SETFONT, (WPARAM)hFont20, TRUE);
 
 	hLabeHardwareStatusInfoGpuInfo3Value = CreateWindowEx(0, L"STATIC", L"加载中", WS_VISIBLE | WS_CHILD,
-		170, 226, 180, 20, hWnd, NULL, NULL, NULL);
+		170, 226, 200, 20, hWnd, NULL, NULL, NULL);
 	SendMessage(hLabeHardwareStatusInfoGpuInfo3Value, WM_SETFONT, (WPARAM)hFont20, TRUE);
 
 	HWND hLabeLog = CreateWindowEx(0, L"STATIC", L"运行日志：", WS_VISIBLE | WS_CHILD,
@@ -421,7 +495,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 	swprintf_s(logtxt, L"[成功] 程序启动");
 	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
 
-	// ShowWindow(hWnd, nCmdShow);
+	ShowWindow(hWnd, SW_SHOWNORMAL);
 	UpdateWindow(hWnd);
 
 	return TRUE;

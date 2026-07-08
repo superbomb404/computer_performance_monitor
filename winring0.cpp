@@ -1,36 +1,74 @@
 #include "winring0.h"
 
+GetDllStatusFunc GetDllStatus = NULL;
+InitializeOlsFunc InitializeOls = NULL;
+DeinitializeOlsFunc DeinitializeOls = NULL;
+IsCpuidFunc IsCpuid = NULL;
+CpuidFunc Cpuid = NULL;
+RdmsrPxFunc RdmsrPx = NULL;
+
+static HMODULE hOls = NULL;
+
+static FARPROC loadOlsProc(const char* name)
+{
+	FARPROC proc = GetProcAddress(hOls, name);
+	if (proc == NULL) {
+		throw std::invalid_argument("åº•å±‚é©±åŠ¨DLLå‡½æ•°åŠ è½½å¤±è´¥");
+	}
+	return proc;
+}
+
 WinRing0::WinRing0() {
+	if (hOls == NULL) {
+#ifdef _WIN64
+		hOls = LoadLibraryW(L"WinRing0x64.dll");
+#else
+		hOls = LoadLibraryW(L"WinRing0.dll");
+#endif
+	}
+	if (hOls == NULL) {
+		throw std::invalid_argument("åº•å±‚é©±åŠ¨DLLåŠ è½½å¤±è´¥");
+	}
+
+	GetDllStatus = reinterpret_cast<GetDllStatusFunc>(loadOlsProc("GetDllStatus"));
+	InitializeOls = reinterpret_cast<InitializeOlsFunc>(loadOlsProc("InitializeOls"));
+	DeinitializeOls = reinterpret_cast<DeinitializeOlsFunc>(loadOlsProc("DeinitializeOls"));
+	IsCpuid = reinterpret_cast<IsCpuidFunc>(loadOlsProc("IsCpuid"));
+	Cpuid = reinterpret_cast<CpuidFunc>(loadOlsProc("Cpuid"));
+	RdmsrPx = reinterpret_cast<RdmsrPxFunc>(loadOlsProc("RdmsrPx"));
+
 	if (InitializeOls() == false) {
-		DWORD str = GetDllStatus();//»ñÈ¡Ê§°ÜÔ­Òò´úÂë
+		DWORD str = GetDllStatus();//è·å–å¤±è´¥åŸå› ä»£ç 
 		switch (GetDllStatus())
 		{
 		case OLS_DLL_NO_ERROR:
 			break;
 		case OLS_DLL_UNSUPPORTED_PLATFORM:
-			throw std::invalid_argument("µ×²ãÇı¶¯DLL³õÊ¼»¯Ê§°Ü£¬Æ½Ì¨²»Ö§³Ö");
+			throw std::invalid_argument("åº•å±‚é©±åŠ¨DLLåˆå§‹åŒ–å¤±è´¥ï¼Œå¹³å°ä¸æ”¯æŒ");
 			break;
 		case OLS_DLL_DRIVER_NOT_LOADED:
-			throw std::invalid_argument("µ×²ãÇı¶¯DLL³õÊ¼»¯Ê§°Ü£¬Çı¶¯Ã»ÓĞ¼ÓÔØ");
+			throw std::invalid_argument("åº•å±‚é©±åŠ¨DLLåˆå§‹åŒ–å¤±è´¥ï¼Œé©±åŠ¨æ²¡æœ‰åŠ è½½");
 			break;
 		case OLS_DLL_DRIVER_NOT_FOUND:
-			throw std::invalid_argument("µ×²ãÇı¶¯DLL³õÊ¼»¯Ê§°Ü£¬Çı¶¯ÕÒ²»µ½");
+			throw std::invalid_argument("åº•å±‚é©±åŠ¨DLLåˆå§‹åŒ–å¤±è´¥ï¼Œé©±åŠ¨æ‰¾ä¸åˆ°");
 			break;
 		case OLS_DLL_DRIVER_UNLOADED:
-			throw std::invalid_argument("µ×²ãÇı¶¯DLL³õÊ¼»¯Ê§°Ü£¬Çı¶¯ÒÑĞ¶ÔØ");
+			throw std::invalid_argument("åº•å±‚é©±åŠ¨DLLåˆå§‹åŒ–å¤±è´¥ï¼Œé©±åŠ¨å·²å¸è½½");
 			break;
 		case OLS_DLL_DRIVER_NOT_LOADED_ON_NETWORK:
-			throw std::invalid_argument("µ×²ãÇı¶¯DLL³õÊ¼»¯Ê§°Ü£¬ÍøÂçÉÏÃ»ÓĞÇı¶¯³ÌĞò");
+			throw std::invalid_argument("åº•å±‚é©±åŠ¨DLLåˆå§‹åŒ–å¤±è´¥ï¼Œç½‘ç»œä¸Šæ²¡æœ‰é©±åŠ¨ç¨‹åº");
 			break;
 		case OLS_DLL_UNKNOWN_ERROR:
 		default:
-			throw std::invalid_argument("µ×²ãÇı¶¯DLL³õÊ¼»¯Ê§°Ü£¬Çı¶¯ÕÒ²»µ½£¬Î´ÖªµÄ´íÎó");
+			throw std::invalid_argument("åº•å±‚é©±åŠ¨DLLåˆå§‹åŒ–å¤±è´¥ï¼Œé©±åŠ¨æ‰¾ä¸åˆ°ï¼ŒæœªçŸ¥çš„é”™è¯¯");
 			break;
 		}
-		throw std::invalid_argument("µ×²ãÇı¶¯DLL³õÊ¼»¯Ê§°Ü£¬³õÊ¼»¯Ê§°Ü");
+		throw std::invalid_argument("åº•å±‚é©±åŠ¨DLLåˆå§‹åŒ–å¤±è´¥ï¼Œåˆå§‹åŒ–å¤±è´¥");
 	}
 }
 
 WinRing0::~WinRing0() {
-	DeinitializeOls();
+	if (DeinitializeOls != NULL) {
+		DeinitializeOls();
+	}
 }

@@ -16,9 +16,9 @@ public:
 	~Gpu();
 	int getGpuLoad();
 	int getGpuTemperature();
-	int getGpuRamLoad();
-	int getGpuRamUsed();
-	int getGpuRamTotal();
+	double getGpuRamLoad();
+	double getGpuRamUsed();
+	double getGpuRamTotal();
 
 private:
 	nvmlReturn_t result;
@@ -26,9 +26,9 @@ private:
 	void upDate();
 	int gpuLoad;
 	int gpuTemperature;
-	int gpuRamLoad;
-	int gpuRamUsed;
-	int gpuRamTotal;
+	double gpuRamLoad;
+	double gpuRamUsed;
+	double gpuRamTotal;
 	void nvidiaInit();
 	void amdInit();
 	GpuVendor gpuVendor;

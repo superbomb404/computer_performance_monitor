@@ -1,14 +1,30 @@
 #pragma once
 #include "windows.h"
-#include "OlsApi.h"
 #include <stdexcept>
-#ifdef _M_X64
+
+typedef DWORD(WINAPI* GetDllStatusFunc)();
+typedef BOOL(WINAPI* InitializeOlsFunc)();
+typedef VOID(WINAPI* DeinitializeOlsFunc)();
+typedef BOOL(WINAPI* IsCpuidFunc)();
+typedef BOOL(WINAPI* CpuidFunc)(DWORD index, PDWORD eax, PDWORD ebx, PDWORD ecx, PDWORD edx);
+typedef BOOL(WINAPI* RdmsrPxFunc)(DWORD index, PDWORD eax, PDWORD edx, DWORD_PTR processAffinityMask);
+
+extern GetDllStatusFunc GetDllStatus;
+extern InitializeOlsFunc InitializeOls;
+extern DeinitializeOlsFunc DeinitializeOls;
+extern IsCpuidFunc IsCpuid;
+extern CpuidFunc Cpuid;
+extern RdmsrPxFunc RdmsrPx;
+
+#ifdef _MSC_VER
+#ifdef _WIN64
 #pragma comment(lib, "WinRing0x64.lib")
-#else if
+#else
 #pragma comment(lib, "WinRing0.lib")
 #endif
+#endif
 
-// winRing0驱动初始化需要的参数
+// winRing0椹卞姩鍒濆鍖栭渶瑕佺殑鍙傛暟
 #define OLS_DLL_NO_ERROR						0
 #define OLS_DLL_UNSUPPORTED_PLATFORM			1
 #define OLS_DLL_DRIVER_NOT_LOADED				2

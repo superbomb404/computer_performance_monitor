@@ -5,9 +5,9 @@
 
 struct RamInfo
 {
-    int total;
-    int used;
-    int load;
+    double total;
+    double used;
+    double load;
 };
 
 struct GpuInfo

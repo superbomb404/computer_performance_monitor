@@ -6,14 +6,14 @@ class  Ram
 public:
 	 Ram();
 	~ Ram();
-	int readLoad();
-	int readTotal();
-	int readUsed();
+	double readLoad();
+	double readTotal();
+	double readUsed();
 
 private:
 	MEMORYSTATUSEX memoryStatus;
-	int load;
-	int total;
-	int used;
+	double load;
+	double total;
+	double used;
 	void upData();
 };
