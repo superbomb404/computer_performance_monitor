@@ -1,13 +1,17 @@
-﻿// computer_performance_monitor.cpp : 定义应用程序的入口点。
+// computer_performance_monitor.cpp : 定义应用程序的入口点。
 //
 
 #include "framework.h"
 #include "computer_performance_monitor.h"
 #include "hardware.h"
+#include <objidl.h>
+#include <gdiplus.h>
 #include <process.h>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
+#include <utility>
 #include "serialPorts.h"
 #define MAX_LOADSTRING 100
 // 定义自定义消息
@@ -21,6 +25,9 @@ WCHAR szWindowClass[MAX_LOADSTRING];            // 主窗口类名
 static HFONT hFont30;
 static HFONT hFontBold20;
 static HFONT hFont20;
+static ULONG_PTR gGdiplusToken = 0;
+static std::unique_ptr<Gdiplus::Image> gAvatarImage;
+static HICON hAvatarIcon = NULL;
 HWND hLabeHardwareStatusInfoGpuInfo3Value;
 HWND hLabeHardwareStatusInfoGpuInfo2Value;
 HWND hLabeHardwareStatusInfoGpuInfo1Value;
@@ -65,6 +72,176 @@ static DecimalByteValue splitToHundredths(double value)
 	int scaled = static_cast<int>(std::lround(value * 100.0));
 	scaled = std::max(0, std::min(25599, scaled));
 	return { static_cast<uint8_t>(scaled / 100), static_cast<uint8_t>(scaled % 100) };
+}
+
+static std::wstring getExecutableDirectory()
+{
+	wchar_t path[MAX_PATH] = {};
+	DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
+	if (length == 0 || length >= MAX_PATH) {
+		return L".";
+	}
+
+	std::wstring modulePath(path, length);
+	size_t slashIndex = modulePath.find_last_of(L"\\/");
+	return slashIndex == std::wstring::npos ? L"." : modulePath.substr(0, slashIndex);
+}
+
+static bool fileExists(const std::wstring& path)
+{
+	DWORD attributes = GetFileAttributesW(path.c_str());
+	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+static std::wstring getAvatarImagePath()
+{
+	std::wstring executableDirectory = getExecutableDirectory();
+	std::wstring candidates[] = {
+		executableDirectory + L"\\头像.jpg",
+		executableDirectory + L"\\assets\\头像.jpg",
+		L"C:\\Users\\Superbomb\\Documents\\电脑副屏-计算机性能监视器\\头像.jpg",
+		L".\\头像.jpg"
+	};
+
+	for (const std::wstring& candidate : candidates) {
+		if (fileExists(candidate)) {
+			return candidate;
+		}
+	}
+
+	return L"";
+}
+
+static HICON createAvatarIcon(UINT size)
+{
+	if (!gAvatarImage) {
+		return NULL;
+	}
+
+	UINT imageWidth = gAvatarImage->GetWidth();
+	UINT imageHeight = gAvatarImage->GetHeight();
+	if (imageWidth == 0 || imageHeight == 0) {
+		return NULL;
+	}
+
+	UINT sourceSize = std::min(imageWidth, imageHeight);
+	INT sourceX = static_cast<INT>((imageWidth - sourceSize) / 2);
+	INT sourceY = static_cast<INT>((imageHeight - sourceSize) / 2);
+
+	Gdiplus::Bitmap bitmap(size, size, PixelFormat32bppARGB);
+	Gdiplus::Graphics graphics(&bitmap);
+	graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+	graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
+	graphics.DrawImage(gAvatarImage.get(), Gdiplus::Rect(0, 0, size, size),
+		sourceX, sourceY, sourceSize, sourceSize, Gdiplus::UnitPixel);
+
+	HICON icon = NULL;
+	return bitmap.GetHICON(&icon) == Gdiplus::Ok ? icon : NULL;
+}
+
+static HICON getAppIcon(HINSTANCE hInstance)
+{
+	return hAvatarIcon != NULL ? hAvatarIcon : LoadIcon(hInstance, MAKEINTRESOURCE(IDI_LOGO_32));
+}
+
+static void initializeAvatarAssets()
+{
+	Gdiplus::GdiplusStartupInput gdiplusStartupInput;
+	if (Gdiplus::GdiplusStartup(&gGdiplusToken, &gdiplusStartupInput, NULL) != Gdiplus::Ok) {
+		gGdiplusToken = 0;
+		return;
+	}
+
+	std::wstring avatarPath = getAvatarImagePath();
+	if (!avatarPath.empty()) {
+		std::unique_ptr<Gdiplus::Image> avatarImage(Gdiplus::Image::FromFile(avatarPath.c_str(), FALSE));
+		if (avatarImage && avatarImage->GetLastStatus() == Gdiplus::Ok) {
+			gAvatarImage = std::move(avatarImage);
+			hAvatarIcon = createAvatarIcon(64);
+		}
+	}
+}
+
+static void cleanupAvatarAssets()
+{
+	if (hAvatarIcon != NULL) {
+		DestroyIcon(hAvatarIcon);
+		hAvatarIcon = NULL;
+	}
+	gAvatarImage.reset();
+	if (gGdiplusToken != 0) {
+		Gdiplus::GdiplusShutdown(gGdiplusToken);
+		gGdiplusToken = 0;
+	}
+}
+
+static void showStartupNotification(HWND owner)
+{
+	NOTIFYICONDATA nid = {};
+	nid.cbSize = sizeof(NOTIFYICONDATA);
+	nid.hWnd = owner;
+	nid.uID = 1;
+	nid.uFlags = NIF_ICON | NIF_INFO;
+	nid.hIcon = getAppIcon(hInst);
+	lstrcpyW(nid.szInfoTitle, L"傻逼波奇监视器");
+	lstrcpyW(nid.szInfo, L"傻逼波奇已启动");
+	nid.dwInfoFlags = NIIF_USER;
+	Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+static void removeTrayIcon(HWND owner)
+{
+	NOTIFYICONDATA nid = {};
+	nid.cbSize = sizeof(NOTIFYICONDATA);
+	nid.hWnd = owner;
+	nid.uID = 1;
+	Shell_NotifyIconW(NIM_DELETE, &nid);
+}
+
+static void drawAvatarBackground(HDC hdc, const RECT& clientRect)
+{
+	if (gGdiplusToken == 0) {
+		FillRect(hdc, &clientRect, (HBRUSH)GetStockObject(WHITE_BRUSH));
+		return;
+	}
+
+	INT width = clientRect.right - clientRect.left;
+	INT height = clientRect.bottom - clientRect.top;
+	Gdiplus::Graphics graphics(hdc);
+	Gdiplus::SolidBrush backgroundBrush(Gdiplus::Color(255, 255, 255));
+	graphics.FillRectangle(&backgroundBrush, clientRect.left, clientRect.top, width, height);
+
+	if (!gAvatarImage) {
+		return;
+	}
+
+	UINT imageWidth = gAvatarImage->GetWidth();
+	UINT imageHeight = gAvatarImage->GetHeight();
+	if (imageWidth == 0 || imageHeight == 0) {
+		return;
+	}
+
+	Gdiplus::REAL scale = std::max(
+		static_cast<Gdiplus::REAL>(width) / static_cast<Gdiplus::REAL>(imageWidth),
+		static_cast<Gdiplus::REAL>(height) / static_cast<Gdiplus::REAL>(imageHeight));
+	INT drawWidth = static_cast<INT>(imageWidth * scale + 0.5f);
+	INT drawHeight = static_cast<INT>(imageHeight * scale + 0.5f);
+	INT drawX = clientRect.left + (width - drawWidth) / 2;
+	INT drawY = clientRect.top + (height - drawHeight) / 2;
+
+	Gdiplus::ImageAttributes attributes;
+	Gdiplus::ColorMatrix colorMatrix = {
+		1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+		0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+		0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+		0.0f, 0.0f, 0.0f, 0.16f, 0.0f,
+		0.0f, 0.0f, 0.0f, 0.0f, 1.0f
+	};
+	attributes.SetColorMatrix(&colorMatrix, Gdiplus::ColorMatrixFlagsDefault, Gdiplus::ColorAdjustTypeBitmap);
+
+	graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+	graphics.DrawImage(gAvatarImage.get(), Gdiplus::Rect(drawX, drawY, drawWidth, drawHeight),
+		0, 0, imageWidth, imageHeight, Gdiplus::UnitPixel, &attributes);
 }
 
 unsigned __stdcall refreshInfoThreadFunc(void* data) {
@@ -166,12 +343,12 @@ void refreshInfo() {
 }
 
 unsigned __stdcall initializeAppThreadFunc(void* data) {
-	swprintf_s(logtxt, L"[...] 初始化通信串口");
+	swprintf_s(logtxt, L"[...] 正在抽插波奇（初始化串口）");
 	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
 	try
 	{
 		serialPorts = new SerialPorts();
-		swprintf_s(logtxt, serialPorts->isLink ? L"[成功] 初始化通信串口完成" : L"[提示] 初始化通信串口完成，暂未连接设备");
+		swprintf_s(logtxt, serialPorts->isLink ? L"[成功] 抽插完成，波奇已发射" : L"[提示] 抽插完成，波奇已发射，暂未连接设备");
 		SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
 	}
 	catch (const std::exception& e)
@@ -182,7 +359,7 @@ unsigned __stdcall initializeAppThreadFunc(void* data) {
 		serialPorts = nullptr;
 	}
 
-	swprintf_s(logtxt, L"[...] 初始化硬件性能读取模块");
+	swprintf_s(logtxt, L"[...] 正在分析波奇XP");
 	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
 	try
 	{
@@ -190,7 +367,7 @@ unsigned __stdcall initializeAppThreadFunc(void* data) {
 		hardware->getCpuInfo();
 		hardware->getRamInfo();
 		hardware->getGpuInfo();
-		swprintf_s(logtxt, L"[成功] 初始化硬件性能读取模块完成");
+		swprintf_s(logtxt, L"[成功] 正在分析波奇XP完成");
 	}
 	catch (const std::exception& e)
 	{
@@ -198,7 +375,7 @@ unsigned __stdcall initializeAppThreadFunc(void* data) {
 		str += e.what();
 		SendMessageA(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)str.c_str());
 		hardware = nullptr;
-		swprintf_s(logtxt, L"[异常] 初始化硬件性能读取模块失败");
+		swprintf_s(logtxt, L"[异常] 正在分析波奇XP失败");
 	}
 	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
 	swprintf_s(logtxt, L"[提示] 读数为0表示没有找到对应设备");
@@ -289,15 +466,18 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 
 	// 开机自动运行
 	AutoPowerOn();
+	initializeAvatarAssets();
 
 	// 初始化全局字符串
 	LoadStringW(hInstance, IDS_APP_TITLE, szTitle, MAX_LOADSTRING);
 	LoadStringW(hInstance, IDC_COMPUTERPERFORMANCEMONITOR, szWindowClass, MAX_LOADSTRING);
+	lstrcpyW(szTitle, L"傻逼波奇监视器");
 	MyRegisterClass(hInstance);
 
 	// 执行应用程序初始化:
 	if (!InitInstance(hInstance, nCmdShow))
 	{
+		cleanupAvatarAssets();
 		return FALSE;
 	}
 
@@ -317,7 +497,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 		}
 	}
 
-	return (int)msg.wParam;
+	int exitCode = (int)msg.wParam;
+	cleanupAvatarAssets();
+	return exitCode;
 }
 
 //
@@ -336,12 +518,12 @@ ATOM MyRegisterClass(HINSTANCE hInstance)
 	wcex.cbClsExtra = 0;
 	wcex.cbWndExtra = 0;
 	wcex.hInstance = hInstance;
-	wcex.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_LOGO_32));
+	wcex.hIcon = getAppIcon(hInstance);
 	wcex.hCursor = LoadCursor(nullptr, IDC_ARROW);
 	wcex.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
 	wcex.lpszMenuName = NULL;
 	wcex.lpszClassName = szWindowClass;
-	wcex.hIconSm = LoadIcon(wcex.hInstance, MAKEINTRESOURCE(IDI_LOGO_32));
+	wcex.hIconSm = getAppIcon(wcex.hInstance);
 
 	return RegisterClassExW(&wcex);
 }
@@ -374,11 +556,12 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 	nid.hWnd = hWnd;
 	nid.uID = 1;
 	nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-	nid.hIcon = LoadIcon(hInstance, MAKEINTRESOURCE(IDI_LOGO_32));
+	nid.hIcon = getAppIcon(hInstance);
 	nid.uCallbackMessage = WM_USER;
-	lstrcpy(nid.szTip, L"性能监视器");
+	lstrcpyW(nid.szTip, L"傻逼波奇监视器");
 
-	Shell_NotifyIcon(NIM_ADD, &nid);
+	Shell_NotifyIconW(NIM_ADD, &nid);
+	showStartupNotification(hWnd);
 
 	// 创建字体句柄
 	hFont30 = CreateFont(30, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -394,18 +577,18 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 		DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"微软雅黑");
 
 	// 创建静态文本控件
-	HWND hLabeTitle = CreateWindowEx(0, L"STATIC", L"性能监视器 v1.0", WS_VISIBLE | WS_CHILD,
-		12, 12, 180, 26, hWnd, NULL, NULL, NULL);
+	HWND hLabeTitle = CreateWindowEx(0, L"STATIC", L"傻逼波奇监视器 V114.514", WS_VISIBLE | WS_CHILD,
+		12, 12, 360, 30, hWnd, NULL, NULL, NULL);
 
 	// 设置字体
 	SendMessage(hLabeTitle, WM_SETFONT, (WPARAM)hFont30, TRUE);
 
-	HWND hLabeConnent = CreateWindowEx(0, L"STATIC", L"设备连接状态：", WS_VISIBLE | WS_CHILD,
-		12, 54, 130, 20, hWnd, NULL, NULL, NULL);
+	HWND hLabeConnent = CreateWindowEx(0, L"STATIC", L"傻逼波奇连接状态：", WS_VISIBLE | WS_CHILD,
+		12, 54, 180, 20, hWnd, NULL, NULL, NULL);
 	SendMessage(hLabeConnent, WM_SETFONT, (WPARAM)hFontBold20, TRUE);
 
 	hLabeConnentInfo = CreateWindowEx(0, L"STATIC", L"未连接", WS_VISIBLE | WS_CHILD,
-		12 + 130, 54, 130, 20, hWnd, NULL, NULL, NULL);
+		196, 54, 130, 20, hWnd, NULL, NULL, NULL);
 	SendMessage(hLabeConnentInfo, WM_SETFONT, (WPARAM)hFont20, TRUE);
 
 	HWND hLabeHardwareStatus = CreateWindowEx(0, L"STATIC", L"硬件状态：", WS_VISIBLE | WS_CHILD,
@@ -492,7 +675,7 @@ BOOL InitInstance(HINSTANCE hInstance, int nCmdShow)
 	);
 
 	
-	swprintf_s(logtxt, L"[成功] 程序启动");
+	swprintf_s(logtxt, L"[成功] 傻逼波奇启动");
 	SendMessage(listbox_hwnd, LB_ADDSTRING, 0, (LPARAM)logtxt);
 
 	ShowWindow(hWnd, SW_SHOWNORMAL);
@@ -522,7 +705,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 		switch (wmId)
 		{
 		case 1:
-			PostQuitMessage(0);
+			DestroyWindow(hWnd);
 			break;
 		default:
 			return DefWindowProc(hWnd, message, wParam, lParam);
@@ -565,13 +748,17 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 	{
 		HDC hdcStatic = (HDC)wParam;
 		SetBkMode(hdcStatic, TRANSPARENT);
-		SetBkColor(hdcStatic, RGB(255, 255, 255));  // 设置白色背景
-		return (INT_PTR)GetStockObject(WHITE_BRUSH);
+		return (INT_PTR)GetStockObject(HOLLOW_BRUSH);
 	}
+	case WM_ERASEBKGND:
+		return 1;
 	case WM_PAINT:
 	{
 		PAINTSTRUCT ps;
 		HDC hdc1 = BeginPaint(hWnd, &ps);
+		RECT clientRect;
+		GetClientRect(hWnd, &clientRect);
+		drawAvatarBackground(hdc1, clientRect);
 		// 创建画笔
 		HPEN hPen = CreatePen(PS_SOLID, 1, RGB(0, 0, 0));
 		HPEN hOldPen = (HPEN)SelectObject(hdc1, hPen);
@@ -606,6 +793,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 	}
 	break;
 	case WM_DESTROY:
+		removeTrayIcon(hWnd);
 		PostQuitMessage(0);
 		break;
 	case WM_SYSCOMMAND:
@@ -628,6 +816,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 		SetWindowText(hLabeHardwareStatusInfoGpuInfo2Value, gpuInfo2Value);
 		SetWindowText(hLabeHardwareStatusInfoGpuInfo3Value, gpuInfo3Value);
 		SetWindowText(hLabeConnentInfo, connentInfoValue);
+		RedrawWindow(hWnd, NULL, NULL, RDW_INVALIDATE | RDW_ALLCHILDREN);
 		return 0;
 	}
 	default:
