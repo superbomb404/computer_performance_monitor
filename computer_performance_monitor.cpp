@@ -16,6 +16,11 @@
 #define MAX_LOADSTRING 100
 // 定义自定义消息
 #define WM_REFRESH_INFO_END (WM_USER + 1)
+#define IDM_TRAY_AUTOSTART 1001
+#define IDM_TRAY_EXIT 1002
+
+static const wchar_t* AUTOSTART_REG_PATH = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+static const wchar_t* AUTOSTART_REG_VALUE = L"computer_performance_monitor";
 
 // 全局变量:
 HWND hWnd;
@@ -185,6 +190,20 @@ static void showStartupNotification(HWND owner)
 	nid.hIcon = getAppIcon(hInst);
 	lstrcpyW(nid.szInfoTitle, L"傻逼波奇监视器");
 	lstrcpyW(nid.szInfo, L"傻逼波奇已启动");
+	nid.dwInfoFlags = NIIF_USER;
+	Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+static void showTrayNotification(HWND owner, const wchar_t* title, const wchar_t* message)
+{
+	NOTIFYICONDATA nid = {};
+	nid.cbSize = sizeof(NOTIFYICONDATA);
+	nid.hWnd = owner;
+	nid.uID = 1;
+	nid.uFlags = NIF_ICON | NIF_INFO;
+	nid.hIcon = getAppIcon(hInst);
+	lstrcpyW(nid.szInfoTitle, title);
+	lstrcpyW(nid.szInfo, message);
 	nid.dwInfoFlags = NIIF_USER;
 	Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
@@ -392,58 +411,74 @@ void initializeAppAsync() {
 	}
 }
 
-//设置当前程序开机启动
-void AutoPowerOn()
+static bool getCurrentExecutableRunCommand(wchar_t* runCommand, DWORD runCommandCount)
 {
-	HKEY hKey;
-	//std::string strRegPath = "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run";
-
-
-	//1、找到系统的启动项  
-	if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, _T("SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run"), 0, KEY_ALL_ACCESS, &hKey) == ERROR_SUCCESS) ///打开启动项       
-	{
-		//2、得到本程序自身的全路径
-		TCHAR strExeFullDir[MAX_PATH];
-		GetModuleFileName(NULL, strExeFullDir, MAX_PATH);
-
-
-		//3、判断注册表项是否已经存在
-		TCHAR strDir[MAX_PATH] = {};
-		DWORD nLength = MAX_PATH;
-		long result = RegGetValue(hKey, nullptr, _T("computer_performance_monitor"), RRF_RT_REG_SZ, 0, strDir, &nLength);
-
-
-		//4、已经存在
-		if (result != ERROR_SUCCESS || _tcscmp(strExeFullDir, strDir) != 0)
-		{
-			//5、添加一个子Key,并设置值，"computer_performance_monitor"是应用程序名字（不加后缀.exe） 
-			RegSetValueEx(hKey, _T("computer_performance_monitor"), 0, REG_SZ, (LPBYTE)strExeFullDir, (lstrlen(strExeFullDir) + 1) * sizeof(TCHAR));
-
-
-			//6、关闭注册表
-			RegCloseKey(hKey);
-		}
+	wchar_t exePath[MAX_PATH] = {};
+	DWORD length = GetModuleFileNameW(NULL, exePath, MAX_PATH);
+	if (length == 0 || length >= MAX_PATH) {
+		return false;
 	}
+
+	return swprintf_s(runCommand, runCommandCount, L"\"%s\"", exePath) > 0;
 }
 
-
-//取消当前程序开机启动
-void CanclePowerOn()
+static bool isAutoStartEnabled()
 {
-	HKEY hKey;
-	//std::string strRegPath = "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run";
-
-
-	//1、找到系统的启动项  
-	if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, _T("SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run"), 0, KEY_ALL_ACCESS, &hKey) == ERROR_SUCCESS)
-	{
-		//2、删除值
-		RegDeleteValue(hKey, _T("computer_performance_monitor"));
-
-
-		//3、关闭注册表
-		RegCloseKey(hKey);
+	wchar_t expectedCommand[MAX_PATH + 2] = {};
+	if (!getCurrentExecutableRunCommand(expectedCommand, _countof(expectedCommand))) {
+		return false;
 	}
+
+	HKEY hKey = NULL;
+	if (RegOpenKeyExW(HKEY_CURRENT_USER, AUTOSTART_REG_PATH, 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS) {
+		return false;
+	}
+
+	wchar_t currentCommand[MAX_PATH + 2] = {};
+	DWORD currentCommandSize = sizeof(currentCommand);
+	LSTATUS result = RegGetValueW(hKey, NULL, AUTOSTART_REG_VALUE, RRF_RT_REG_SZ, NULL, currentCommand, &currentCommandSize);
+	RegCloseKey(hKey);
+	if (result != ERROR_SUCCESS) {
+		return false;
+	}
+
+	if (wcscmp(currentCommand, expectedCommand) == 0) {
+		return true;
+	}
+
+	wchar_t exePath[MAX_PATH] = {};
+	DWORD length = GetModuleFileNameW(NULL, exePath, MAX_PATH);
+	return length > 0 && length < MAX_PATH && wcscmp(currentCommand, exePath) == 0;
+}
+
+static bool setAutoStartEnabled(bool enabled)
+{
+	HKEY hKey = NULL;
+	LSTATUS result = RegCreateKeyExW(HKEY_CURRENT_USER, AUTOSTART_REG_PATH, 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL);
+	if (result != ERROR_SUCCESS) {
+		return false;
+	}
+
+	if (enabled) {
+		wchar_t runCommand[MAX_PATH + 2] = {};
+		if (!getCurrentExecutableRunCommand(runCommand, _countof(runCommand))) {
+			RegCloseKey(hKey);
+			return false;
+		}
+
+		result = RegSetValueExW(hKey, AUTOSTART_REG_VALUE, 0, REG_SZ,
+			reinterpret_cast<const BYTE*>(runCommand),
+			static_cast<DWORD>((wcslen(runCommand) + 1) * sizeof(wchar_t)));
+	}
+	else {
+		result = RegDeleteValueW(hKey, AUTOSTART_REG_VALUE);
+		if (result == ERROR_FILE_NOT_FOUND) {
+			result = ERROR_SUCCESS;
+		}
+	}
+
+	RegCloseKey(hKey);
+	return result == ERROR_SUCCESS;
 }
 
 int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
@@ -463,9 +498,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 	UNREFERENCED_PARAMETER(lpCmdLine);
 
 	// TODO: 在此处放置代码。
-
-	// 开机自动运行
-	AutoPowerOn();
 	initializeAvatarAssets();
 
 	// 初始化全局字符串
@@ -704,7 +736,20 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 		// 分析菜单选择:
 		switch (wmId)
 		{
-		case 1:
+		case IDM_TRAY_AUTOSTART:
+		{
+			bool shouldEnable = !isAutoStartEnabled();
+			if (setAutoStartEnabled(shouldEnable)) {
+				showTrayNotification(hWnd, L"傻逼波奇监视器",
+					shouldEnable ? L"开机自启已打开" : L"开机自启已关闭");
+			}
+			else {
+				showTrayNotification(hWnd, L"傻逼波奇监视器",
+					shouldEnable ? L"开机自启打开失败" : L"开机自启关闭失败");
+			}
+			break;
+		}
+		case IDM_TRAY_EXIT:
 			DestroyWindow(hWnd);
 			break;
 		default:
@@ -737,11 +782,15 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 
 			HMENU hPopupMenu = CreatePopupMenu();
 			// 添加子菜单项
-			AppendMenu(hPopupMenu, MF_STRING, 1, L"退出程序");
-			// ...
+			UINT autoStartFlags = MF_STRING | (isAutoStartEnabled() ? MF_CHECKED : MF_UNCHECKED);
+			AppendMenu(hPopupMenu, autoStartFlags, IDM_TRAY_AUTOSTART, L"开机自启");
+			AppendMenu(hPopupMenu, MF_SEPARATOR, 0, NULL);
+			AppendMenu(hPopupMenu, MF_STRING, IDM_TRAY_EXIT, L"退出程序");
 
 			// 显示悬浮子菜单
+			SetForegroundWindow(hWnd);
 			TrackPopupMenu(hPopupMenu, TPM_LEFTALIGN | TPM_RIGHTBUTTON, cursorPos.x, cursorPos.y, 0, hWnd, NULL);
+			DestroyMenu(hPopupMenu);
 		}
 		return 0;
 	case WM_CTLCOLORSTATIC:
